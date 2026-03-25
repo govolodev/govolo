@@ -1,0 +1,183 @@
+name: Deploy to AWS ECS (v2 Terraform)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  PROJECT_NAME: ${{ secrets.PROJECT_NAME }}
+  DB_NAME: ${{ secrets.DB_NAME }}
+  DB_USER: ${{ secrets.DB_USER }}
+  ADMIN_NOTIFICATION_EMAIL: ${{ secrets.ADMIN_NOTIFICATION_EMAIL }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve infrastructure values from AWS
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT="${PROJECT_NAME:-govolo}"
+          DB_NAME_RESOLVED="${DB_NAME:-govolo}"
+          DB_USER_RESOLVED="${DB_USER:-govolo}"
+          ADMIN_EMAIL_RESOLVED="${ADMIN_NOTIFICATION_EMAIL:-hello@govolotours.com}"
+
+          ACCOUNT_ID="$(aws sts get-caller-identity --query 'Account' --output text)"
+
+          ECS_EXECUTION_ROLE_ARN="$(aws iam get-role --role-name "${PROJECT}-ecs-execution-role" --query 'Role.Arn' --output text)"
+          ECS_TASK_ROLE_ARN="$(aws iam get-role --role-name "${PROJECT}-ecs-task-role" --query 'Role.Arn' --output text)"
+
+          POSTGRES_HOST="$(aws rds describe-db-instances --db-instance-identifier "${PROJECT}-postgres" --query 'DBInstances[0].Endpoint.Address' --output text)"
+
+          REDIS_HOST="$(aws elasticache describe-cache-clusters --cache-cluster-id "${PROJECT}-redis" --show-cache-node-info --query 'CacheClusters[0].CacheNodes[0].Endpoint.Address' --output text)"
+          REDIS_URL="redis://${REDIS_HOST}:6379/1"
+
+          DJANGO_SECRET_ARN="$(aws secretsmanager describe-secret --secret-id "${PROJECT}/django/secret-key" --query 'ARN' --output text)"
+          POSTGRES_PASSWORD_ARN="$(aws secretsmanager describe-secret --secret-id "${PROJECT}/postgres/password" --query 'ARN' --output text)"
+          SES_SMTP_USER_ARN="$(aws secretsmanager describe-secret --secret-id "${PROJECT}/smtp/username" --query 'ARN' --output text)"
+          SES_SMTP_PASSWORD_ARN="$(aws secretsmanager describe-secret --secret-id "${PROJECT}/smtp/password" --query 'ARN' --output text)"
+
+          BACKEND_CLUSTER="${PROJECT}-cluster"
+          FRONTEND_CLUSTER="${PROJECT}-cluster"
+          BACKEND_SERVICE="${PROJECT}-backend"
+          FRONTEND_SERVICE="${PROJECT}-frontend"
+
+          BACKEND_REPO="${PROJECT}-backend"
+          FRONTEND_REPO="${PROJECT}-frontend"
+
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "AWS_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+          echo "DB_NAME_RESOLVED=$DB_NAME_RESOLVED" >> "$GITHUB_ENV"
+          echo "DB_USER_RESOLVED=$DB_USER_RESOLVED" >> "$GITHUB_ENV"
+          echo "ADMIN_EMAIL_RESOLVED=$ADMIN_EMAIL_RESOLVED" >> "$GITHUB_ENV"
+
+          echo "ECS_EXECUTION_ROLE_ARN=$ECS_EXECUTION_ROLE_ARN" >> "$GITHUB_ENV"
+          echo "ECS_TASK_ROLE_ARN=$ECS_TASK_ROLE_ARN" >> "$GITHUB_ENV"
+
+          echo "POSTGRES_HOST=$POSTGRES_HOST" >> "$GITHUB_ENV"
+          echo "REDIS_URL=$REDIS_URL" >> "$GITHUB_ENV"
+
+          echo "DJANGO_SECRET_ARN=$DJANGO_SECRET_ARN" >> "$GITHUB_ENV"
+          echo "POSTGRES_PASSWORD_ARN=$POSTGRES_PASSWORD_ARN" >> "$GITHUB_ENV"
+          echo "SES_SMTP_USER_ARN=$SES_SMTP_USER_ARN" >> "$GITHUB_ENV"
+          echo "SES_SMTP_PASSWORD_ARN=$SES_SMTP_PASSWORD_ARN" >> "$GITHUB_ENV"
+
+          echo "BACKEND_CLUSTER=$BACKEND_CLUSTER" >> "$GITHUB_ENV"
+          echo "FRONTEND_CLUSTER=$FRONTEND_CLUSTER" >> "$GITHUB_ENV"
+          echo "BACKEND_SERVICE=$BACKEND_SERVICE" >> "$GITHUB_ENV"
+          echo "FRONTEND_SERVICE=$FRONTEND_SERVICE" >> "$GITHUB_ENV"
+
+          echo "ECR_BACKEND_REPO=$BACKEND_REPO" >> "$GITHUB_ENV"
+          echo "ECR_FRONTEND_REPO=$FRONTEND_REPO" >> "$GITHUB_ENV"
+
+      - name: Pre-deploy validation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Validating required AWS resources for project: ${PROJECT}"
+
+          aws iam get-role --role-name "${PROJECT}-ecs-execution-role" >/dev/null
+          aws iam get-role --role-name "${PROJECT}-ecs-task-role" >/dev/null
+
+          aws ecr describe-repositories --repository-names "${ECR_BACKEND_REPO}" >/dev/null
+          aws ecr describe-repositories --repository-names "${ECR_FRONTEND_REPO}" >/dev/null
+
+          aws ecs describe-clusters --clusters "${BACKEND_CLUSTER}" --query 'clusters[0].status' --output text | rg -q "ACTIVE"
+          aws ecs describe-services --cluster "${BACKEND_CLUSTER}" --services "${BACKEND_SERVICE}" --query 'services[0].status' --output text | rg -q "ACTIVE"
+          aws ecs describe-services --cluster "${FRONTEND_CLUSTER}" --services "${FRONTEND_SERVICE}" --query 'services[0].status' --output text | rg -q "ACTIVE"
+
+          aws rds describe-db-instances --db-instance-identifier "${PROJECT}-postgres" --query 'DBInstances[0].DBInstanceStatus' --output text | rg -q "available|backing-up|modifying"
+          aws elasticache describe-cache-clusters --cache-cluster-id "${PROJECT}-redis" --show-cache-node-info --query 'CacheClusters[0].CacheClusterStatus' --output text | rg -q "available"
+
+          aws secretsmanager describe-secret --secret-id "${PROJECT}/django/secret-key" >/dev/null
+          aws secretsmanager describe-secret --secret-id "${PROJECT}/postgres/password" >/dev/null
+          aws secretsmanager describe-secret --secret-id "${PROJECT}/smtp/username" >/dev/null
+          aws secretsmanager describe-secret --secret-id "${PROJECT}/smtp/password" >/dev/null
+
+          echo "Pre-deploy validation passed."
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKEND_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
+          docker build -f backend/Dockerfile.prod -t "$BACKEND_IMAGE" backend
+          docker push "$BACKEND_IMAGE"
+          echo "BACKEND_IMAGE=$BACKEND_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Build and push frontend image
+        shell: bash
+        run: |
+          set -euo pipefail
+          FRONTEND_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
+          docker build -f frontend/Dockerfile.prod -t "$FRONTEND_IMAGE" frontend
+          docker push "$FRONTEND_IMAGE"
+          echo "FRONTEND_IMAGE=$FRONTEND_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Render backend task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed \
+            -e "s|__BACKEND_IMAGE__|${BACKEND_IMAGE}|g" \
+            -e "s|__AWS_REGION__|${AWS_REGION}|g" \
+            -e "s|__ECS_EXECUTION_ROLE_ARN__|${ECS_EXECUTION_ROLE_ARN}|g" \
+            -e "s|__ECS_TASK_ROLE_ARN__|${ECS_TASK_ROLE_ARN}|g" \
+            -e "s|__POSTGRES_HOST__|${POSTGRES_HOST}|g" \
+            -e "s|__POSTGRES_DB__|${DB_NAME_RESOLVED}|g" \
+            -e "s|__POSTGRES_USER__|${DB_USER_RESOLVED}|g" \
+            -e "s|__REDIS_URL__|${REDIS_URL}|g" \
+            -e "s|__ADMIN_EMAIL__|${ADMIN_EMAIL_RESOLVED}|g" \
+            -e "s|__DJANGO_SECRET_ARN__|${DJANGO_SECRET_ARN}|g" \
+            -e "s|__POSTGRES_PASSWORD_ARN__|${POSTGRES_PASSWORD_ARN}|g" \
+            -e "s|__SES_SMTP_USER_ARN__|${SES_SMTP_USER_ARN}|g" \
+            -e "s|__SES_SMTP_PASSWORD_ARN__|${SES_SMTP_PASSWORD_ARN}|g" \
+            deploy/aws/backend-taskdef.template.json > deploy/aws/backend-taskdef.rendered.json
+
+      - name: Render frontend task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed \
+            -e "s|__FRONTEND_IMAGE__|${FRONTEND_IMAGE}|g" \
+            -e "s|__AWS_REGION__|${AWS_REGION}|g" \
+            -e "s|__ECS_EXECUTION_ROLE_ARN__|${ECS_EXECUTION_ROLE_ARN}|g" \
+            -e "s|__ECS_TASK_ROLE_ARN__|${ECS_TASK_ROLE_ARN}|g" \
+            deploy/aws/frontend-taskdef.template.json > deploy/aws/frontend-taskdef.rendered.json
+
+      - name: Register task definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          BACKEND_TASK_ARN="$(aws ecs register-task-definition --cli-input-json file://deploy/aws/backend-taskdef.rendered.json --query 'taskDefinition.taskDefinitionArn' --output text)"
+          FRONTEND_TASK_ARN="$(aws ecs register-task-definition --cli-input-json file://deploy/aws/frontend-taskdef.rendered.json --query 'taskDefinition.taskDefinitionArn' --output text)"
+          echo "BACKEND_TASK_ARN=$BACKEND_TASK_ARN" >> "$GITHUB_ENV"
+          echo "FRONTEND_TASK_ARN=$FRONTEND_TASK_ARN" >> "$GITHUB_ENV"
+
+      - name: Deploy ECS services
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws ecs update-service --cluster "$BACKEND_CLUSTER" --service "$BACKEND_SERVICE" --task-definition "$BACKEND_TASK_ARN" --force-new-deployment
+          aws ecs update-service --cluster "$FRONTEND_CLUSTER" --service "$FRONTEND_SERVICE" --task-definition "$FRONTEND_TASK_ARN" --force-new-deployment

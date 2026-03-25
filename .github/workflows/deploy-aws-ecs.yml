@@ -1,0 +1,83 @@
+name: Deploy to AWS ECS
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+  ECR_BACKEND_REPO: govolo-backend
+  ECR_FRONTEND_REPO: govolo-frontend
+  BACKEND_CLUSTER: ${{ secrets.BACKEND_CLUSTER }}
+  BACKEND_SERVICE: ${{ secrets.BACKEND_SERVICE }}
+  FRONTEND_CLUSTER: ${{ secrets.FRONTEND_CLUSTER }}
+  FRONTEND_SERVICE: ${{ secrets.FRONTEND_SERVICE }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        run: |
+          BACKEND_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
+          docker build -f backend/Dockerfile.prod -t "$BACKEND_IMAGE" backend
+          docker push "$BACKEND_IMAGE"
+          echo "BACKEND_IMAGE=$BACKEND_IMAGE" >> $GITHUB_ENV
+
+      - name: Build and push frontend image
+        run: |
+          FRONTEND_IMAGE="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
+          docker build -f frontend/Dockerfile.prod -t "$FRONTEND_IMAGE" frontend
+          docker push "$FRONTEND_IMAGE"
+          echo "FRONTEND_IMAGE=$FRONTEND_IMAGE" >> $GITHUB_ENV
+
+      - name: Render backend task definition
+        run: |
+          sed \
+            -e "s|__BACKEND_IMAGE__|${BACKEND_IMAGE}|g" \
+            -e "s|__AWS_REGION__|${AWS_REGION}|g" \
+            -e "s|__ECS_EXECUTION_ROLE_ARN__|${{ secrets.ECS_EXECUTION_ROLE_ARN }}|g" \
+            -e "s|__ECS_TASK_ROLE_ARN__|${{ secrets.ECS_TASK_ROLE_ARN }}|g" \
+            -e "s|__POSTGRES_HOST__|${{ secrets.POSTGRES_HOST }}|g" \
+            -e "s|__POSTGRES_DB__|${{ secrets.POSTGRES_DB }}|g" \
+            -e "s|__POSTGRES_USER__|${{ secrets.POSTGRES_USER }}|g" \
+            -e "s|__REDIS_URL__|${{ secrets.REDIS_URL }}|g" \
+            -e "s|__ADMIN_EMAIL__|${{ secrets.ADMIN_NOTIFICATION_EMAIL }}|g" \
+            -e "s|__DJANGO_SECRET_ARN__|${{ secrets.DJANGO_SECRET_ARN }}|g" \
+            -e "s|__POSTGRES_PASSWORD_ARN__|${{ secrets.POSTGRES_PASSWORD_ARN }}|g" \
+            -e "s|__SES_SMTP_USER_ARN__|${{ secrets.SES_SMTP_USER_ARN }}|g" \
+            -e "s|__SES_SMTP_PASSWORD_ARN__|${{ secrets.SES_SMTP_PASSWORD_ARN }}|g" \
+            deploy/aws/backend-taskdef.template.json > deploy/aws/backend-taskdef.rendered.json
+
+      - name: Render frontend task definition
+        run: |
+          sed \
+            -e "s|__FRONTEND_IMAGE__|${FRONTEND_IMAGE}|g" \
+            -e "s|__AWS_REGION__|${AWS_REGION}|g" \
+            -e "s|__ECS_EXECUTION_ROLE_ARN__|${{ secrets.ECS_EXECUTION_ROLE_ARN }}|g" \
+            -e "s|__ECS_TASK_ROLE_ARN__|${{ secrets.ECS_TASK_ROLE_ARN }}|g" \
+            deploy/aws/frontend-taskdef.template.json > deploy/aws/frontend-taskdef.rendered.json
+
+      - name: Deploy ECS services
+        env:
+          BACKEND_TASKDEF_FILE: deploy/aws/backend-taskdef.rendered.json
+          FRONTEND_TASKDEF_FILE: deploy/aws/frontend-taskdef.rendered.json
+        run: deploy/aws/deploy.sh

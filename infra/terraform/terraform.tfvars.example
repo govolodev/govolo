@@ -1,0 +1,7 @@
+project_name          = "govolo"
+aws_region            = "ap-south-1"
+db_name               = "govolo"
+db_username           = "govolo"
+db_password           = "replace-with-strong-password"
+backend_desired_count = 1
+frontend_desired_count = 1

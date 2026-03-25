@@ -1,0 +1,97 @@
+[
+  {
+    "model": "core.destination",
+    "pk": 1,
+    "fields": {
+      "name": "Europe Highlights",
+      "slug": "europe",
+      "region": "Europe",
+      "short_description": "Iconic cities, alpine views, and cultural experiences.",
+      "hero_image": "https://images.unsplash.com/photo-1491553895911-0055eca6402d",
+      "seo_title": "Europe Tour Packages | GoVolo Tours",
+      "seo_description": "Best Europe tours with expert planning and transparent pricing."
+    }
+  },
+  {
+    "model": "core.destination",
+    "pk": 2,
+    "fields": {
+      "name": "Dubai & Middle East",
+      "slug": "middle-east",
+      "region": "Middle East",
+      "short_description": "Luxury city escapes, desert adventures, and modern landmarks.",
+      "hero_image": "https://images.unsplash.com/photo-1518684079-3c830dcef090",
+      "seo_title": "Middle East Packages | GoVolo Tours",
+      "seo_description": "Explore Dubai and Middle East with curated tours by GoVolo."
+    }
+  },
+  {
+    "model": "core.tourpackage",
+    "pk": 1,
+    "fields": {
+      "destination": 1,
+      "title": "Swiss-Paris Premium Escape",
+      "slug": "swiss-paris-premium",
+      "duration_days": 7,
+      "starting_price": "1499.00",
+      "highlights": ["Eiffel Tower", "Jungfraujoch", "Scenic Train Ride"],
+      "inclusions": ["4-star stay", "Breakfast", "Airport transfers"],
+      "exclusions": ["Visa fees", "Travel insurance", "Personal expenses"],
+      "hero_image": "https://images.unsplash.com/photo-1502602898657-3e91760cbb34",
+      "is_featured": true,
+      "seo_title": "Swiss Paris Premium Escape Package | GoVolo Tours",
+      "seo_description": "7-day premium Europe package covering Paris and Swiss highlights."
+    }
+  },
+  {
+    "model": "core.tourpackage",
+    "pk": 2,
+    "fields": {
+      "destination": 2,
+      "title": "Dubai Family Delight",
+      "slug": "dubai-family-delight",
+      "duration_days": 5,
+      "starting_price": "899.00",
+      "highlights": ["Burj Khalifa", "Desert Safari", "Dhow Cruise"],
+      "inclusions": ["Hotel", "Daily breakfast", "City tour"],
+      "exclusions": ["Airfare", "Any lunch or dinner not listed"],
+      "hero_image": "https://images.unsplash.com/photo-1512453979798-5ea266f8880c",
+      "is_featured": true,
+      "seo_title": "Dubai Family Delight Tour | GoVolo Tours",
+      "seo_description": "5-day family-friendly Dubai package with top experiences and guided tours."
+    }
+  },
+  {
+    "model": "core.itineraryday",
+    "pk": 1,
+    "fields": {
+      "tour_package": 1,
+      "day_number": 1,
+      "title": "Arrival and City Orientation",
+      "activities": "Airport pickup, hotel check-in, evening orientation walk.",
+      "accommodation_notes": "4-star central hotel"
+    }
+  },
+  {
+    "model": "core.itineraryday",
+    "pk": 2,
+    "fields": {
+      "tour_package": 1,
+      "day_number": 2,
+      "title": "Paris Landmarks",
+      "activities": "Eiffel Tower, Seine cruise, Louvre photo stop.",
+      "accommodation_notes": "Same hotel"
+    }
+  },
+  {
+    "model": "core.testimonial",
+    "pk": 1,
+    "fields": {
+      "name": "Aarav Sharma",
+      "location": "Mumbai",
+      "rating": 5,
+      "review": "Everything was perfectly managed from visa guidance to local tours.",
+      "is_published": true
+    }
+  }
+]

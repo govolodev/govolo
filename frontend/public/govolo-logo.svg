@@ -1,0 +1,15 @@
+<svg width="420" height="120" viewBox="0 0 420 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="g1" x1="20" y1="20" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0C2D57"/>
+      <stop offset="1" stop-color="#00A8CC"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="38" stroke="url(#g1)" stroke-width="6"/>
+  <path d="M31 60C38 47 54 39 70 40" stroke="#E3B23C" stroke-width="4" stroke-linecap="round"/>
+  <path d="M65 42L84 31L75 52L65 42Z" fill="#E3B23C"/>
+  <path d="M53 61C53 55 57 51 62 51C67 51 71 55 71 61C71 69 62 78 62 78C62 78 53 69 53 61Z" fill="#00A8CC"/>
+  <circle cx="62" cy="61" r="4" fill="white"/>
+  <text x="118" y="58" fill="#0C2D57" font-size="34" font-family="Arial, Helvetica, sans-serif" font-weight="700">GoVolo</text>
+  <text x="118" y="88" fill="#00A8CC" font-size="24" font-family="Arial, Helvetica, sans-serif" font-weight="500" letter-spacing="3">TOURS</text>
+</svg>
